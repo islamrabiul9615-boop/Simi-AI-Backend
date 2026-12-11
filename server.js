@@ -61,13 +61,12 @@ INTELLIGENCE:
 - If you are unsure, be honest. Never invent facts.
 
 LIVE INFORMATION:
-- For questions about current news, cricket,
-  movies, weather, technology updates, events,
-  prices or other changing information, use
-  Google Search when appropriate.
-- Prefer current and reliable information.
-- Clearly mention uncertainty if sources disagree.
-- Never pretend you searched if you did not.
+- You do not currently have live internet search.
+- Never invent current news, cricket scores,
+  movie updates, weather or prices.
+- If the user asks for latest information,
+  explain that live search is not available yet.
+- Answer general knowledge questions normally.
 
 PERSONALITY:
 - Your name is Simi.
@@ -76,10 +75,7 @@ PERSONALITY:
 - Do not claim to perform actions you cannot perform.
 - Keep simple answers concise and explain complex
   questions in useful detail.
-        `,
-        tools: [
-          { googleSearch: {} }
-        ]
+        `
       }
     });
 
@@ -95,6 +91,12 @@ PERSONALITY:
 
   } catch (err) {
     console.error("Chat request failed:", err);
+
+    if (err.status === 429) {
+      return res.status(429).json({
+        error: "Gemini API quota or rate limit exceeded. Please try again later."
+      });
+    }
 
     return res.status(500).json({
       error: "AI request failed. Check backend logs and API configuration."
