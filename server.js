@@ -17,7 +17,7 @@ app.post("/chat", async (req, res) => {
     if (message.length > 12000) return res.status(413).json({ error: "Message is too long." });
 
     const result = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+      model: "gemini-3.5-flash-lite",
       contents: message,
       config: {
         systemInstruction:
