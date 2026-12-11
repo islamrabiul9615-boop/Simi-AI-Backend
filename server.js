@@ -14,23 +14,23 @@ const TTS_MODEL = "gemini-3.8-flash-tts";
 const SIMI_VOICES = {
   sweet: {
     voice: "Achernar",
-    style: "Soft, sweet, gentle feminine voice. Natural Indian Hindi and Hinglish pronunciation."
+    style: "Speak in a soft, sweet, gentle feminine voice. Natural Indian Hindi and Hinglish pronunciation. Warm, clear and conversational."
   },
   natural: {
     voice: "Aoede",
-    style: "Natural, relaxed, friendly feminine Indian conversational voice."
+    style: "Speak in a natural, relaxed, friendly feminine Indian conversational voice."
   },
   professional: {
     voice: "Kore",
-    style: "Clear, confident, polished feminine Indian assistant voice."
+    style: "Speak in a clear, confident, polished feminine Indian assistant voice."
   },
   youthful: {
     voice: "Leda",
-    style: "Bright, youthful, friendly feminine Indian voice."
+    style: "Speak in a bright, youthful, friendly feminine Indian voice."
   },
   loving: {
     voice: "Sulafat",
-    style: "Warm, caring, gentle and expressive feminine Indian voice."
+    style: "Speak in a warm, gentle, caring and expressive feminine Indian voice."
   }
 };
 
@@ -38,7 +38,8 @@ app.get("/", (_req, res) => {
   res.json({
     service: "Simi AI backend",
     status: "ok",
-    voiceService: "available"
+    chatService: Boolean(ai),
+    voiceService: Boolean(apiKey)
   });
 });
 
@@ -48,8 +49,13 @@ async function generateWithRetry(request) {
       return await ai.models.generateContent(request);
     } catch (err) {
       const status = Number(err.status);
-      if (![429, 500, 502, 503, 504].includes(status) ||
-          attempt === 3) throw err;
+
+      if (
+        ![429, 500, 502, 503, 504].includes(status) ||
+        attempt === 3
+      ) {
+        throw err;
+      }
 
       await new Promise(resolve =>
         setTimeout(resolve, attempt * 3000)
@@ -58,6 +64,7 @@ async function generateWithRetry(request) {
   }
 }
 
+// CHAT API
 app.post("/chat", async (req, res) => {
   try {
     if (!ai) {
@@ -166,7 +173,7 @@ Never invent current information.
   }
 });
 
-// SIMI FIVE-VOICE TTS API
+// SIMI AI VOICE API
 app.post("/voice", async (req, res) => {
   try {
     if (!apiKey) {
@@ -183,7 +190,7 @@ app.post("/voice", async (req, res) => {
     const selected =
       typeof req.body?.voice === "string"
         ? req.body.voice
-        : "loving";
+        : "sweet";
 
     const profile = SIMI_VOICES[selected];
 
@@ -194,7 +201,7 @@ app.post("/voice", async (req, res) => {
     }
 
     const response = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent",
+      `https://generativelanguage.googleapis.com/v1beta/models/${TTS_MODEL}:generateContent`,
       {
         method: "POST",
         headers: {
@@ -205,7 +212,7 @@ app.post("/voice", async (req, res) => {
           contents: [{
             role: "user",
             parts: [{
-              text,
+              text: text,
               speechMetadata: {
                 style: profile.style
               }
@@ -215,7 +222,9 @@ app.post("/voice", async (req, res) => {
             responseModalities: ["AUDIO"],
             speechConfig: {
               voiceConfig: {
-                voice: profile.voice
+                prebuiltVoiceConfig: {
+                  voiceName: profile.voice
+                }
               }
             }
           }
@@ -227,8 +236,9 @@ app.post("/voice", async (req, res) => {
 
     if (!response.ok) {
       console.error("TTS API error:", data);
+
       return res.status(502).json({
-        error: "Voice generation failed. Check Gemini model access."
+        error: "Voice generation failed. Check Gemini TTS access."
       });
     }
 
@@ -238,8 +248,10 @@ app.post("/voice", async (req, res) => {
       )?.inlineData;
 
     if (!audio?.data) {
+      console.error("No audio in TTS response:", data);
+
       return res.status(502).json({
-        error: "No audio received."
+        error: "No audio received from Gemini."
       });
     }
 
@@ -251,6 +263,7 @@ app.post("/voice", async (req, res) => {
 
   } catch (err) {
     console.error("Voice request failed:", err);
+
     return res.status(500).json({
       error: "Voice service temporarily unavailable."
     });
