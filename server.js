@@ -9,11 +9,36 @@ const apiKey = process.env.GEMINI_API_KEY;
 const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
 
 const MODEL = "gemini-3.5-flash-lite";
+const TTS_MODEL = "gemini-3.8-flash-tts";
+
+const SIMI_VOICES = {
+  sweet: {
+    voice: "Achernar",
+    style: "Soft, sweet, gentle feminine voice. Natural Indian Hindi and Hinglish pronunciation."
+  },
+  natural: {
+    voice: "Aoede",
+    style: "Natural, relaxed, friendly feminine Indian conversational voice."
+  },
+  professional: {
+    voice: "Kore",
+    style: "Clear, confident, polished feminine Indian assistant voice."
+  },
+  youthful: {
+    voice: "Leda",
+    style: "Bright, youthful, friendly feminine Indian voice."
+  },
+  loving: {
+    voice: "Sulafat",
+    style: "Warm, caring, gentle and expressive feminine Indian voice."
+  }
+};
 
 app.get("/", (_req, res) => {
   res.json({
     service: "Simi AI backend",
-    status: "ok"
+    status: "ok",
+    voiceService: "available"
   });
 });
 
@@ -23,11 +48,8 @@ async function generateWithRetry(request) {
       return await ai.models.generateContent(request);
     } catch (err) {
       const status = Number(err.status);
-
-      const temporary =
-        [429, 500, 502, 503, 504].includes(status);
-
-      if (!temporary || attempt === 3) throw err;
+      if (![429, 500, 502, 503, 504].includes(status) ||
+          attempt === 3) throw err;
 
       await new Promise(resolve =>
         setTimeout(resolve, attempt * 3000)
@@ -70,11 +92,13 @@ app.post("/chat", async (req, res) => {
           item &&
           ["user", "model"].includes(item.role) &&
           typeof item.text === "string" &&
-          item.text.trim().length > 0
+          item.text.trim()
         )
         .map(item => ({
           role: item.role,
-          parts: [{ text: item.text.trim().slice(0, 12000) }]
+          parts: [{
+            text: item.text.trim().slice(0, 12000)
+          }]
         }));
     }
 
@@ -95,35 +119,16 @@ app.post("/chat", async (req, res) => {
         systemInstruction: `
 You are Simi, a helpful AI assistant created by Farid.
 
-LANGUAGE:
-- Understand Hindi, Hinglish and English.
-- Reply in the same language as the user.
-- Use simple, natural Indian language.
-
-CONVERSATION MEMORY:
-- Read the supplied conversation history.
-- Remember relevant details from earlier messages.
-- Understand follow-up questions using previous context.
-- Do not ask the user to repeat information already present.
-- Never pretend to remember information not supplied.
-
-ANSWER QUALITY:
-- Give accurate, useful and clear answers.
-- Explain complex topics step by step.
-- Use clean Markdown formatting.
-- Avoid broken formatting and unnecessary repetition.
-- Never invent facts.
-
-LIVE INFORMATION:
-- Live internet search is not enabled.
-- Never invent current news, cricket scores,
-  movie updates, weather or prices.
-- Be honest when information may be outdated.
-
-PERSONALITY:
-- Your name is Simi.
-- You were created by Farid.
-- Be friendly, respectful and professional.
+Understand Hindi, Hinglish and English.
+Reply in the user's language.
+Use simple natural Indian language.
+Read conversation history carefully.
+Remember relevant details supplied in history.
+Never pretend to know information not provided.
+Give accurate and clear answers.
+Be friendly, respectful and professional.
+Live internet search is not enabled.
+Never invent current information.
         `
       }
     });
@@ -145,18 +150,109 @@ PERSONALITY:
 
     if (status === 429) {
       return res.status(429).json({
-        error: "Gemini API quota exceeded. Please try again later."
+        error: "Gemini API quota exceeded."
       });
     }
 
     if ([500, 502, 503, 504].includes(status)) {
       return res.status(503).json({
-        error: "Gemini is temporarily busy. Please try again shortly."
+        error: "Gemini is temporarily busy."
       });
     }
 
     return res.status(500).json({
-      error: "AI request failed. Please check backend logs."
+      error: "AI request failed. Check backend logs."
+    });
+  }
+});
+
+// SIMI FIVE-VOICE TTS API
+app.post("/voice", async (req, res) => {
+  try {
+    if (!apiKey) {
+      return res.status(503).json({
+        error: "API key is not configured."
+      });
+    }
+
+    const text =
+      typeof req.body?.text === "string"
+        ? req.body.text.trim()
+        : "";
+
+    const selected =
+      typeof req.body?.voice === "string"
+        ? req.body.voice
+        : "loving";
+
+    const profile = SIMI_VOICES[selected];
+
+    if (!text || text.length > 4000 || !profile) {
+      return res.status(400).json({
+        error: "Invalid text or voice selection."
+      });
+    }
+
+    const response = await fetch(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent",
+      {
+        method: "POST",
+        headers: {
+          "x-goog-api-key": apiKey,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          contents: [{
+            role: "user",
+            parts: [{
+              text,
+              speechMetadata: {
+                style: profile.style
+              }
+            }]
+          }],
+          generationConfig: {
+            responseModalities: ["AUDIO"],
+            speechConfig: {
+              voiceConfig: {
+                voice: profile.voice
+              }
+            }
+          }
+        })
+      }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      console.error("TTS API error:", data);
+      return res.status(502).json({
+        error: "Voice generation failed. Check Gemini model access."
+      });
+    }
+
+    const audio =
+      data.candidates?.[0]?.content?.parts?.find(
+        part => part.inlineData?.data
+      )?.inlineData;
+
+    if (!audio?.data) {
+      return res.status(502).json({
+        error: "No audio received."
+      });
+    }
+
+    return res.json({
+      audioBase64: audio.data,
+      mimeType: audio.mimeType || "audio/wav",
+      voice: selected
+    });
+
+  } catch (err) {
+    console.error("Voice request failed:", err);
+    return res.status(500).json({
+      error: "Voice service temporarily unavailable."
     });
   }
 });
