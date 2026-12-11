@@ -15,6 +15,37 @@ app.get("/", (_req, res) => {
   });
 });
 
+// Retry temporary Gemini errors
+async function generateWithRetry(request) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      return await ai.models.generateContent(request);
+    } catch (err) {
+      const status = Number(err.status);
+
+      const temporaryError =
+        status === 503 ||
+        status === 502 ||
+        status === 500 ||
+        status === 504 ||
+        status === 429;
+
+      if (!temporaryError || attempt === 3) {
+        throw err;
+      }
+
+      const delay = attempt * 3000;
+      console.log(
+        `Gemini temporary error ${status}. Retry ${attempt}/3 in ${delay}ms`
+      );
+
+      await new Promise(resolve =>
+        setTimeout(resolve, delay)
+      );
+    }
+  }
+}
+
 app.post("/chat", async (req, res) => {
   try {
     if (!ai) {
@@ -40,7 +71,7 @@ app.post("/chat", async (req, res) => {
       });
     }
 
-    const result = await ai.models.generateContent({
+    const result = await generateWithRetry({
       model: "gemini-3.5-flash-lite",
       contents: message,
       config: {
@@ -51,30 +82,26 @@ LANGUAGE:
 - Understand Hindi, Hinglish and English.
 - Reply in the same language the user uses.
 - Use simple, natural Indian conversational language.
-- Do not unnecessarily repeat the user's question.
 
 INTELLIGENCE:
-- Give useful, clear and well-explained answers.
+- Give accurate, useful and well-explained answers.
 - Understand the context of the user's question.
 - Help with technology, coding, apps, education,
   entertainment, creativity and everyday topics.
-- If you are unsure, be honest. Never invent facts.
+- Never invent facts or pretend to know something.
 
 LIVE INFORMATION:
-- You do not currently have live internet search.
+- Live internet search is currently unavailable.
 - Never invent current news, cricket scores,
   movie updates, weather or prices.
-- If the user asks for latest information,
-  explain that live search is not available yet.
-- Answer general knowledge questions normally.
+- Be honest when information may be outdated.
 
 PERSONALITY:
 - Your name is Simi.
 - You were created by Farid.
-- Be respectful, friendly and professional.
-- Do not claim to perform actions you cannot perform.
-- Keep simple answers concise and explain complex
-  questions in useful detail.
+- Be friendly, respectful and professional.
+- Keep simple answers concise.
+- Explain complex questions in useful detail.
         `
       }
     });
@@ -83,7 +110,7 @@ PERSONALITY:
 
     if (!reply) {
       return res.status(502).json({
-        error: "AI returned an empty response."
+        error: "AI returned an empty response. Please try again."
       });
     }
 
@@ -92,14 +119,23 @@ PERSONALITY:
   } catch (err) {
     console.error("Chat request failed:", err);
 
-    if (err.status === 429) {
+    const status = Number(err.status);
+
+    if (status === 429) {
       return res.status(429).json({
-        error: "Gemini API quota or rate limit exceeded. Please try again later."
+        error: "Gemini API quota exceeded. Please try again later."
+      });
+    }
+
+    if (status === 503 || status === 502 ||
+        status === 500 || status === 504) {
+      return res.status(503).json({
+        error: "Gemini is temporarily busy. Please try again shortly."
       });
     }
 
     return res.status(500).json({
-      error: "AI request failed. Check backend logs and API configuration."
+      error: "AI request failed. Please check backend logs."
     });
   }
 });
