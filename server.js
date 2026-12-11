@@ -8,6 +8,8 @@ app.use(express.json({ limit: "1mb" }));
 const apiKey = process.env.GEMINI_API_KEY;
 const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
 
+const MODEL = "gemini-3.5-flash-lite";
+
 app.get("/", (_req, res) => {
   res.json({
     service: "Simi AI backend",
@@ -15,7 +17,6 @@ app.get("/", (_req, res) => {
   });
 });
 
-// Retry temporary Gemini errors
 async function generateWithRetry(request) {
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
@@ -23,24 +24,13 @@ async function generateWithRetry(request) {
     } catch (err) {
       const status = Number(err.status);
 
-      const temporaryError =
-        status === 503 ||
-        status === 502 ||
-        status === 500 ||
-        status === 504 ||
-        status === 429;
+      const temporary =
+        [429, 500, 502, 503, 504].includes(status);
 
-      if (!temporaryError || attempt === 3) {
-        throw err;
-      }
-
-      const delay = attempt * 3000;
-      console.log(
-        `Gemini temporary error ${status}. Retry ${attempt}/3 in ${delay}ms`
-      );
+      if (!temporary || attempt === 3) throw err;
 
       await new Promise(resolve =>
-        setTimeout(resolve, delay)
+        setTimeout(resolve, attempt * 3000)
       );
     }
   }
@@ -71,27 +61,61 @@ app.post("/chat", async (req, res) => {
       });
     }
 
+    let history = [];
+
+    if (Array.isArray(req.body?.history)) {
+      history = req.body.history
+        .slice(-20)
+        .filter(item =>
+          item &&
+          ["user", "model"].includes(item.role) &&
+          typeof item.text === "string" &&
+          item.text.trim().length > 0
+        )
+        .map(item => ({
+          role: item.role,
+          parts: [{ text: item.text.trim().slice(0, 12000) }]
+        }));
+    }
+
+    if (
+      history.length === 0 ||
+      history[history.length - 1].role !== "user"
+    ) {
+      history.push({
+        role: "user",
+        parts: [{ text: message }]
+      });
+    }
+
     const result = await generateWithRetry({
-      model: "gemini-3.5-flash-lite",
-      contents: message,
+      model: MODEL,
+      contents: history,
       config: {
         systemInstruction: `
 You are Simi, a helpful AI assistant created by Farid.
 
 LANGUAGE:
 - Understand Hindi, Hinglish and English.
-- Reply in the same language the user uses.
-- Use simple, natural Indian conversational language.
+- Reply in the same language as the user.
+- Use simple, natural Indian language.
 
-INTELLIGENCE:
-- Give accurate, useful and well-explained answers.
-- Understand the context of the user's question.
-- Help with technology, coding, apps, education,
-  entertainment, creativity and everyday topics.
-- Never invent facts or pretend to know something.
+CONVERSATION MEMORY:
+- Read the supplied conversation history.
+- Remember relevant details from earlier messages.
+- Understand follow-up questions using previous context.
+- Do not ask the user to repeat information already present.
+- Never pretend to remember information not supplied.
+
+ANSWER QUALITY:
+- Give accurate, useful and clear answers.
+- Explain complex topics step by step.
+- Use clean Markdown formatting.
+- Avoid broken formatting and unnecessary repetition.
+- Never invent facts.
 
 LIVE INFORMATION:
-- Live internet search is currently unavailable.
+- Live internet search is not enabled.
 - Never invent current news, cricket scores,
   movie updates, weather or prices.
 - Be honest when information may be outdated.
@@ -100,8 +124,6 @@ PERSONALITY:
 - Your name is Simi.
 - You were created by Farid.
 - Be friendly, respectful and professional.
-- Keep simple answers concise.
-- Explain complex questions in useful detail.
         `
       }
     });
@@ -110,7 +132,7 @@ PERSONALITY:
 
     if (!reply) {
       return res.status(502).json({
-        error: "AI returned an empty response. Please try again."
+        error: "AI returned an empty response."
       });
     }
 
@@ -127,8 +149,7 @@ PERSONALITY:
       });
     }
 
-    if (status === 503 || status === 502 ||
-        status === 500 || status === 504) {
+    if ([500, 502, 503, 504].includes(status)) {
       return res.status(503).json({
         error: "Gemini is temporarily busy. Please try again shortly."
       });
