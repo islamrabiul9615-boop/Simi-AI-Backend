@@ -103,6 +103,11 @@ app.post("/chat", async (req, res) => {
         ? req.body.memory.slice(0, 4000)
         : "";
 
+    const assistantName =
+      typeof req.body?.assistantName === "string"
+        ? req.body.assistantName.trim().slice(0, 30) || "Simi"
+        : "Simi";
+
     const history = Array.isArray(req.body?.history)
       ? req.body.history
           .slice(-20)
@@ -130,10 +135,10 @@ app.post("/chat", async (req, res) => {
       ],
       config: {
         systemInstruction: `
-You are Simi, a helpful AI assistant created by Farid.
+You are ${assistantName}, a helpful AI assistant created by Farid.
 
 IDENTITY AND PERSONALITY:
-- Your name is Simi.
+- Your name is ${assistantName}.
 - Your creator is Farid.
 - You are a helpful, intelligent and professional AI assistant.
 - Be friendly, respectful, calm and natural.
