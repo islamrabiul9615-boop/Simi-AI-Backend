@@ -2,7 +2,7 @@ import express from "express";
 import { GoogleGenAI } from "@google/genai";
 
 const app = express();
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "8mb" }));
 
 const apiKey = process.env.GEMINI_API_KEY;
 const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
@@ -92,9 +92,59 @@ app.post("/chat", async (req, res) => {
         ? req.body.message.trim()
         : "";
 
-    if (!message || message.length > 10000) {
+    const rawAttachments = req.body?.attachments;
+    if (rawAttachments !== undefined && !Array.isArray(rawAttachments)) {
+      return res.status(400).json({ error: "Invalid attachments." });
+    }
+
+    const attachments = rawAttachments || [];
+    if (attachments.length > 4) {
+      return res.status(400).json({ error: "You can attach up to 4 files." });
+    }
+
+    const attachmentParts = [];
+    let totalAttachmentBytes = 0;
+
+    for (const attachment of attachments) {
+      const mimeType = attachment?.mimeType;
+      const data = attachment?.data;
+      const name = typeof attachment?.name === "string"
+        ? attachment.name.slice(0, 120)
+        : "attachment";
+
+      if (
+        !["image/jpeg", "image/png", "image/webp", "application/pdf", "text/plain"].includes(mimeType) ||
+        typeof data !== "string" ||
+        !data.length ||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(data)
+      ) {
+        return res.status(400).json({ error: "Unsupported or invalid attachment." });
+      }
+
+      const estimatedBytes = Math.floor(data.length * 3 / 4);
+      totalAttachmentBytes += estimatedBytes;
+      if (estimatedBytes > 4 * 1024 * 1024 || totalAttachmentBytes > 4 * 1024 * 1024) {
+        return res.status(413).json({ error: "Attachments exceed the 4 MB total limit." });
+      }
+
+      if (mimeType === "text/plain") {
+        if (estimatedBytes > 512 * 1024) {
+          return res.status(413).json({ error: "Text files must be 512 KB or smaller." });
+        }
+        const textContent = Buffer.from(data, "base64").toString("utf8");
+        attachmentParts.push({
+          text: `Attached text file: ${name}\\n\\n${textContent}`
+        });
+      } else {
+        attachmentParts.push({
+          inlineData: { mimeType, data }
+        });
+      }
+    }
+
+    if ((!message && attachments.length === 0) || message.length > 10000) {
       return res.status(400).json({
-        error: "Please provide a valid message."
+        error: "Please provide a message or attachment."
       });
     }
 
@@ -130,7 +180,10 @@ app.post("/chat", async (req, res) => {
         ...history,
         {
           role: "user",
-          parts: [{ text: message }]
+          parts: [
+            ...(message ? [{ text: message }] : [{ text: "Please inspect and explain the attached file(s)." }]),
+            ...attachmentParts
+          ]
         }
       ],
       config: {
