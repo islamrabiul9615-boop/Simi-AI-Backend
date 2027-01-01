@@ -133,7 +133,7 @@ app.post("/chat", async (req, res) => {
         }
         const textContent = Buffer.from(data, "base64").toString("utf8");
         attachmentParts.push({
-          text: \`Attached text file: \${name}\n\n\${textContent}\`
+          text: `Attached text file: ${name}\n\n${textContent}`
         });
       } else {
         attachmentParts.push({
